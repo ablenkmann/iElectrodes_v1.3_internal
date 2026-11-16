@@ -330,3 +330,132 @@ a square array, which is one more reason to take that one line.
 
 `themeTree` had no case for a listbox, so it gained one, beside the other
 boxes one types or picks in.
+
+**The menu bar becomes two tabs, 12 November 2026.** The author's design
+notes were updated in the meeting of 12 November. Three things in them are
+this change: Project is now a *panel* rather than a menu, Layout, Colours
+and fonts, Options, About and Help are grouped under one `iElectrodes`
+heading, and the toolbar is to be removed - which here it never was. The
+*figure* has no toolbar: rotation and zoom come from the axes' own
+interactions, and the 3-D and voxel axes carry a small `axtoolbar` of
+their own with rotate, pan and zoom, which is the only place pan is
+offered. So the thing the notes want gone does not exist, and what stands
+in for it is already per-view, as the notes ask under "For each
+Visualization".
+
+So the strip now holds seven tabs: `Project`, the five steps, and
+`iElectrodes` on its own at the far end, away from the six, because
+nothing in it belongs to the work. With both of those in the strip the
+figure has no `uimenu` left at all, and the row of pixels the menu bar was
+taking goes to the views - which is what was asked for. The window's name
+has left the strip as well: the title bar says it already, and the room
+was wanted for the two new tabs. Measured: zero menu entries in the
+figure, and all seven tabs build and wire both with a project open and
+with none.
+
+`STEPS` still means the five steps of the work. A second constant, `TABS`,
+is what the strip is built from and what `setStep` accepts, so the tooltip
+on a step can go on saying which number it is while Project and
+iElectrodes say what they are instead.
+
+**What the Project panel does.** All ten rows call the layer, where the
+menu had eight of them disabled with a tooltip naming the function they
+would call one day. New project is `ielec.newProject` - the one call that
+needs no project open and the one that throws the open one away, so it
+asks first if there is unsaved work, and it fetches its colour caches from
+`ielec.colourCaches`, whose help says it exists for exactly that case. The
+six load rows are one method: they differ only in what to ask for, what to
+call, and whether the answer brings colours back, so a table of three
+things is the whole difference between them.
+
+Two of them are the same layer call with different arguments, as they are
+in 1.020. Pial surfaces are kept whole, because an annotation carries one
+label per vertex and a thinned surface would have vertices with no label -
+the old window says so at `electrodes_gui.m:1092`. The envelope is thinned
+to 15000, which is what the old window asks for at `:1253`, and nothing is
+labelled on it. Centring is a ticked checkbox rather than a dialog after
+every pair of file names; 1.020 asked each time and recommended Yes.
+
+**The tick or cross** the notes ask for is beside each load row. Where the
+two overlap they read the same project fields, so the panel and the bottom
+bar cannot contradict each other - but they do not cover the same six. The
+bottom bar marks the MRI, the CT, the atlas, the pial surfaces and the
+envelope; the panel marks the CT, the mask, the atlas, the surfaces, the
+envelope and the annotations. The mask and the annotations have no mark on
+the bottom bar, and the MRI has none in the panel, since starting a project
+is what loads it. Measured on the example, which carries all nine of the
+fields involved: six crosses with no project open, six ticks with it open.
+
+**What the notes ask for that is already true.** "Current info located at
+the bottom bar" and the tick or cross for each file - `statusLine` has
+printed the space and five of them for some time, which also answers "Status
+bar - do we need it?": that is where this lives. Contacts, Messages and
+Cursor are already collapsible. Build envelope is already under Anatomy,
+where the notes now put it. "Name the contacts" was already its name here.
+
+**Four things the review caught**, worth keeping written down because
+three of them are the layer telling the frontend to do something and the
+frontend not having done it.
+
+- **A surface load has to say which space the project is in.**
+  `ielec.loadSurfaces` leaves `currentSpace` alone on purpose - its help
+  says "The button does that after its last question", so that an
+  unreadable file cannot change the project's mind about its coordinates -
+  and 1.020 writes it in both callbacks (`electrodes_gui.m:1175` for the
+  surfaces, `:1293` for the envelope). This window only ever read the
+  field. Without the write, `checkProjectStructure`'s default `'MNI'`
+  stands, so New project followed by Load surfaces would put native
+  coordinates under an MNI heading on the bottom bar and hand them to
+  `ielec.label` as MNI.
+- **A trim invalidates the parcellation's colours.** `ielec.trimImages`
+  says so under its own THE COLOUR CACHES heading: `wmparcColors` is one
+  colour per voxel, it is not in the project so it cannot be cropped
+  there, and `report.trimmed` names the parcellation when it matters.
+  Nothing raises if it is left - `image` simply paints one region's
+  colours over another, at the wrong scale.
+- **New surfaces invalidate the annotations' colours**, for the same reason
+  one step along: those caches hold one row per *vertex*. That mismatch
+  does not raise into the callback either; MATLAB refuses the
+  `FaceVertexCData` and prints it to the command window, which is the one
+  place this window cannot show anything. Both are now rebuilt through
+  `ielec.colourCaches`, and if that fails the caches are cleared, because
+  no colours is better than another thing's colours.
+- **`report.trimmed` is not the test for whether anything was trimmed.** It
+  names every volume indexed, whether or not the box was smaller than the
+  volume, so with an MRI in the project it is never empty. What it was
+  cropped to against what it was is the test.
+
+One difference from 1.020 left deliberately: its parcellation button called
+`labels2NativeSpace` straight after `ielec.loadAnatomy`
+(`electrodes_gui.m:978`), so contacts were relabelled by the act of loading
+an atlas. Here labelling stays the explicit step it is in the Anatomy tab,
+so contacts keep the labels of the atlas they were labelled with until
+Label the contacts is pressed. That is the honest order, but it is a
+change, and Alejandro should know it.
+
+**Still to do from the notes**, in the order they are worth doing:
+
+- **The Localize switch.** The notes now make Clustering and Modeling a
+  choice - "if clustering selected", "if grid fit selected" - where this
+  window shows both sections at once.
+- **The anatomical label in the Cursor box**, which is still the hard-coded
+  `(no anatomical label)`. The notes ask for the current coordinates *and*
+  the current anatomical label, always visible, which is also item 4 of the
+  queue.
+- **Messages smaller and narrower.**
+- **Where the space definition belongs.** The notes move "MNI - Native
+  space definition" into the Project panel. This window shows it in
+  Anatomy, disabled, because it is derived rather than chosen -
+  `showAnatomySpace` explains why, and 1.020 derived it every time too. It
+  is not in the Project panel for that reason, and whether it should appear
+  there as a *reading* is Alejandro's to say.
+- **Four rows of the iElectrodes tab do nothing** - Layout, Colours and
+  fonts, Options, Help - and are disabled, exactly as they were as menu
+  items. Options is the one with a layer function waiting
+  (`ielec.setOptions`). About answers for itself.
+- **"Processing history..." has no row anywhere.** The deleted Project menu
+  listed it, disabled and with nothing behind it, and the new panel does
+  not list it at all: nothing in this window shows `project.history`,
+  though it reads its length for the saved mark. It belongs in the Project
+  tab beside Info about this project, and it is the one row of the old menu
+  that did not come across.

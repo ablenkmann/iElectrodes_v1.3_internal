@@ -119,10 +119,28 @@ classdef iElectrodes2 < matlab.apps.AppBase
         MessageBox  matlab.ui.control.TextArea
         ContactTable matlab.ui.control.Table
         ThemeSwitch matlab.ui.control.Switch
+
+        % The small label beside each of the Project tab's load buttons,
+        % saying whether the project has that file yet. Keyed by the row's
+        % own name, as CONTROLS is. MAKECONTROL puts them here because
+        % CONTROLS keeps only what a step wires up, and a mark is read
+        % rather than pressed.
+        Marks       struct = struct()
     end
 
     properties (Constant, Access = private)
         STEPS = {'Localize', 'Arrays', 'Anatomy', 'Planning', 'Export'}
+
+        % What the strip holds, in order. The five steps are the work, and
+        % the two at the ends are not: Project is the project and its
+        % files, and iElectrodes is what the menu bar used to hold. The
+        % design notes of 12 November make Project a panel and group
+        % Layout, Colours and fonts, Options, About and Help under one
+        % iElectrodes heading, and with both of them in the strip the
+        % figure has no menu bar left - which is the row of pixels the
+        % views get back.
+        TABS = {'Project', 'Localize', 'Arrays', 'Anatomy', ...
+                'Planning', 'Export', 'iElectrodes'}
 
         % The two panel heights the folding sizers also write. They were
         % numbers in three places, and changing the two in the building
@@ -139,7 +157,6 @@ classdef iElectrodes2 < matlab.apps.AppBase
             app.Theme = ielecTheme(themeName);
 
             app.buildWindow();
-            app.buildMenus();
             app.buildTopBar();
             app.buildLeft();
             app.buildRight();
@@ -154,9 +171,12 @@ classdef iElectrodes2 < matlab.apps.AppBase
         end
 
         function setStep(app, name)
-            %SETSTEP  Show one of the five steps: Localize ... Export.
-            if ~ismember(name, app.STEPS)
-                error('iElectrodes2:badStep', 'iElectrodes2: no step called ''%s''.', name);
+            %SETSTEP  Show one of the strip's tabs.
+            %
+            %   The five steps of the work, Localize to Export, and the two
+            %   that are not steps: Project and iElectrodes.
+            if ~ismember(name, app.TABS)
+                error('iElectrodes2:badStep', 'iElectrodes2: no tab called ''%s''.', name);
             end
             app.showStep(name);
         end
@@ -206,6 +226,21 @@ classdef iElectrodes2 < matlab.apps.AppBase
                 return
             end
 
+            [~, name, ext] = fileparts(file);
+            app.settleProject([name ext], ['Opened ' name ext]);
+        end
+
+        function settleProject(app, fileLabel, said)
+            %SETTLEPROJECT  Show a project that has just replaced the last.
+            %
+            %   What OPENPROJECT used to end with, now that NEWPROJECT
+            %   needs the same. Everything here is about a project that is
+            %   new to the window, so none of it can be left over from the
+            %   one before.
+            %
+            %   FILELABEL goes in the strip; SAID starts the message, which
+            %   finishes with the size of the volume.
+
             % nothing of the last project survives into this one
             app.PickPoint = [];
             app.Scatter   = [];
@@ -217,9 +252,8 @@ classdef iElectrodes2 < matlab.apps.AppBase
             D = size(app.Project.T1.img);
             app.Voxel = round(D / 2);
 
-            [~, name, ext] = fileparts(file);
-            app.FileLabel.Text = [name ext];
-            app.showMessage(sprintf('Opened %s - %d x %d x %d', [name ext], D));
+            app.FileLabel.Text = fileLabel;
+            app.showMessage(sprintf('%s - %d x %d x %d', said, D));
             app.redrawPlanes();
 
             % The Arrays step keeps two things that REDRAWPLANES does not
@@ -247,6 +281,7 @@ classdef iElectrodes2 < matlab.apps.AppBase
             % STEPSWORTHSAVING is what leaves those out.
             app.SavedSteps = app.stepsWorthSaving();
             app.draw3D();
+            app.markFiles();
         end
 
         function goTo(app, voxel)
@@ -876,6 +911,408 @@ classdef iElectrodes2 < matlab.apps.AppBase
                 said = [said ' None of them - is an atlas loaded?'];
             end
             app.showMessage(said);
+        end
+
+        function markFiles(app)
+            %MARKFILES  A tick or a cross beside each load button.
+            %
+            %   Only the Project tab builds those rows, so most of the time
+            %   there is nothing to write: MARKS still holds what the last
+            %   Project tab made, and those controls have been deleted.
+            %   Checked with ISVALID rather than by which tab is up,
+            %   because a tab is shown by rebuilding it and the two would
+            %   disagree for the moment in between.
+            %
+            %   The fields are the ones STATUSLINE reads, so the marks and
+            %   the bottom bar cannot say different things.
+            yes  = char(10003);
+            no   = char(10007);
+            rows = { 'fileCT',       {'TAC'}
+                     'fileMask',     {'mask'}
+                     'fileAtlas',    {'wmparc'}
+                     'filePial',     {'verticesR', 'verticesL'}
+                     'fileEnvelope', {'vertices_SCE_R', 'vertices_SCE_L'}
+                     'fileAnnot',    {'AnnotLabel_R', 'AnnotLabel_L'} };
+            for k = 1:size(rows, 1)
+                name = rows{k,1};
+                if ~isfield(app.Marks, name) || ~isvalid(app.Marks.(name))
+                    continue
+                end
+                there  = false;
+                fields = rows{k,2};
+                for i = 1:numel(fields)
+                    there = there || has(app.Project, fields{i});
+                end
+                if there
+                    app.Marks.(name).Text    = yes;
+                    app.Marks.(name).Tooltip = 'the project has this';
+                else
+                    app.Marks.(name).Text    = no;
+                    app.Marks.(name).Tooltip = 'not in the project yet';
+                end
+            end
+        end
+
+        function newProjectPressed(app)
+            %NEWPROJECTPRESSED  Start a project from an MRI.
+            %
+            %   The one call here that does not need a project open, and
+            %   the one that throws the open one away - IELEC.NEWPROJECT
+            %   takes the MRI and builds an empty project around it. Asked
+            %   about first for that reason.
+            if app.unsaved()
+                % Three ways out, as CLOSEREQUESTED offers and as the old
+                % window's own New did (electrodes_gui.m:387): a user with
+                % work to keep should not have to cancel and go looking
+                % for Save.
+                answer = uiconfirm(app.UIFigure, ...
+                    ['This project has changes that have not been saved. ' ...
+                     'Starting a new one leaves them behind.'], ...
+                    'New project', ...
+                    'Options', {'Save first', 'Start without saving', 'Cancel'}, ...
+                    'DefaultOption', 1, 'CancelOption', 3, 'Icon', 'warning');
+                switch answer
+                    case 'Save first'
+                        app.saveProject();
+                        % a save that was cancelled or failed leaves the
+                        % work where it was, and starting over would lose
+                        % the thing the user just asked to keep
+                        if app.unsaved()
+                            app.showMessage('Not saved, so nothing was started.');
+                            return
+                        end
+                    case 'Start without saving'
+                        % on their head
+                    otherwise
+                        return
+                end
+            end
+
+            [f, d] = uigetfile(app.volumeFilter(), ...
+                'The MRI for the new project');
+            app.toFront();
+            if isequal(f, 0), return, end
+
+            try
+                % WORK rather than [], as the old window passes it
+                % (electrodes_gui.m:421): IELEC.NEWPROJECT's help promises
+                % the processing options and the shared MNI resources
+                % survive, and cfg.voxdim comes from work.options.
+                [app.Project, app.Work] = ielec.newProject( ...
+                    struct('mri', fullfile(d, f)), [], app.Work);
+            catch err
+                app.showMessage(['Could not start it: ' err.message]);
+                return
+            end
+
+            % A project this new has no colours yet and no file to have
+            % carried any, and IELEC.COLOURCACHES is there for this case as
+            % well as for a project that moved - its help says so. After
+            % the try above, not inside it: the project is made by now, and
+            % a colour that could not be worked out should not be reported
+            % as a project that could not be started.
+            app.rebuildCaches();
+
+            % no .iel yet, and the strip should not imply there is one
+            app.settleProject(['(unsaved) ' f], ['New project from ' f]);
+
+            % SETTLEPROJECT takes the history as the saved mark, which is
+            % right for a file that was just read and wrong for a project
+            % that has never been written: IELEC.NEWPROJECT records a step,
+            % so the mark would make a brand-new project count as saved and
+            % the window would throw it away without asking. Nothing has
+            % been saved, so the mark is nothing.
+            app.SavedSteps = 0;
+        end
+
+        function loadFilePressed(app, what)
+            %LOADFILEPRESSED  Put a file into the open project.
+            %
+            %   The six load rows of the Project tab. Each is a layer call
+            %   that takes file names and nothing else, so they differ only
+            %   in what to ask for, what to call, and whether the answer
+            %   brings colours with it.
+            if ~app.hasProject(), return, end
+
+            surfaces = {'*.pial;*.white;*.surf', ...
+                            'FreeSurfer surfaces (*.pial, *.white)'
+                        '*.*', 'All files'};
+            smoothed = {'*.pial-outer-smoothed', ...
+                            'Smoothed cortical envelope'
+                        '*.*', 'All files'};
+            labelled = {'*.annot', 'FreeSurfer annotations (*.annot)'
+                        '*.*', 'All files'};
+
+            switch what
+                case 'ct'
+                    asks = {'The CT volume'};
+                    filter = app.volumeFilter();  said = 'CT';
+                case 'mask'
+                    asks = {'The brain mask'};
+                    filter = app.volumeFilter();  said = 'Brain mask';
+                case 'atlas'
+                    asks = {'The parcellation (aparc+aseg, wmparc)'};
+                    filter = app.volumeFilter();  said = 'Atlas';
+                case 'pial'
+                    asks = {'The RIGHT pial surface', 'The LEFT pial surface'};
+                    filter = surfaces;            said = 'Pial surfaces';
+                case 'envelope'
+                    asks = {'The RIGHT smooth cortical envelope', ...
+                            'The LEFT smooth cortical envelope'};
+                    filter = smoothed;            said = 'Envelope';
+                case 'annotations'
+                    asks = {'The RIGHT annotation', 'The LEFT annotation'};
+                    filter = labelled;            said = 'Annotations';
+                otherwise
+                    error('iElectrodes2:badFile', ...
+                        'iElectrodes2: nothing to load called ''%s''.', what);
+            end
+
+            files = cell(1, numel(asks));
+            for k = 1:numel(asks)
+                [f, d] = uigetfile(filter, asks{k});
+                app.toFront();
+                if isequal(f, 0)
+                    app.showMessage('Nothing loaded.');
+                    return
+                end
+                files{k} = fullfile(d, f);
+            end
+
+            centre = app.centreWanted();
+            try
+                switch what
+                    case 'ct'
+                        [app.Project, app.Work] = ielec.loadCT( ...
+                            struct('ct', files{1}), app.Project, app.Work);
+                    case 'mask'
+                        [app.Project, app.Work] = ielec.loadMask( ...
+                            struct('mask', files{1}), app.Project, app.Work);
+                    case 'atlas'
+                        [app.Project, app.Work, app.Caches.wmparcColors] = ...
+                            ielec.loadAnatomy(struct('file', files{1}), ...
+                                              app.Project, app.Work);
+                    case 'pial'
+                        % Kept whole, as the old window keeps them
+                        % (electrodes_gui.m:1092): an annotation has one
+                        % label per vertex, so a thinned surface would
+                        % have vertices with no label.
+                        [app.Project, app.Work] = ielec.loadSurfaces( ...
+                            struct('right', files{1}, 'left', files{2}, ...
+                                   'target', 'pial', 'centre', centre), ...
+                            app.Project, app.Work);
+                    case 'envelope'
+                        % and the envelope thinned to the same 15000 the
+                        % old window asks for (electrodes_gui.m:1253) -
+                        % nothing is labelled on it, and it is what the
+                        % arrays are projected onto
+                        [app.Project, app.Work] = ielec.loadSurfaces( ...
+                            struct('right', files{1}, 'left', files{2}, ...
+                                   'target', 'envelope', 'centre', centre, ...
+                                   'resample', 15000), ...
+                            app.Project, app.Work);
+                    case 'annotations'
+                        [app.Project, app.Work, colours] = ...
+                            ielec.loadAnnotations(struct( ...
+                                'right', files{1}, 'left', files{2}), ...
+                                app.Project, app.Work);
+                        app.Caches.AnnotColor_R = colours.right;
+                        app.Caches.AnnotColor_L = colours.left;
+                end
+            catch err
+                app.showMessage(['Could not load it: ' err.message]);
+                return
+            end
+
+            % The patient's own surfaces are in the patient's own space,
+            % and reading them is what settles the question. IELEC.LOADSURFACES
+            % leaves it to the caller on purpose - its help says "The button
+            % does that after its last question", so that a file which turns
+            % out to be unreadable does not change the project's mind - and
+            % the old window writes it in both of these callbacks
+            % (electrodes_gui.m:1175 for the surfaces, :1293 for the
+            % envelope). Without it CHECKPROJECTSTRUCTURE's 'MNI' stands: the
+            % bottom bar would say MNI space over native coordinates, and
+            % LABELPRESSED would ask IELEC.LABEL for MNI labels of them.
+            if ismember(what, {'pial', 'envelope'})
+                app.Project.currentSpace = 'Native';
+                app.showAnatomySpace();
+            end
+
+            % A colour cache has one row per vertex of the surface it was
+            % made for, so surfaces of a different size leave it describing
+            % something that is not there.
+            if ismember(what, {'pial', 'envelope'})
+                app.rebuildCaches();
+            end
+
+            % the CT is half of what the planes show, so a new one has to
+            % be blended in again before anything is drawn with it
+            if strcmp(what, 'ct')
+                app.Mixed = app.blendVolumes();
+            end
+            if ismember(what, {'ct', 'mask'})
+                % The voxels on screen were chosen out of the CT that was
+                % there, through the mask that was there. RESETTHRESHOLDS
+                % works out the new numbers but cannot redraw from here -
+                % the Localize controls do not exist while this tab is up -
+                % and Localize re-thresholds on arrival only when there is
+                % nothing drawn. So there has to be nothing drawn.
+                app.Scatter = [];
+                app.resetThresholds();
+            end
+            app.showMessage([said ' loaded.']);
+            app.markFiles();
+            app.redrawAll();
+        end
+
+        function rebuildCaches(app)
+            %REBUILDCACHES  The colours again, for a project that moved.
+            %
+            %   A colour cache has one entry per voxel of the parcellation
+            %   or per vertex of a surface, so anything that changes a
+            %   volume's size or a surface's vertex count leaves it
+            %   describing something that is no longer there.
+            %   IELEC.COLOURCACHES is how the layer hands them back - it is
+            %   there for exactly this, and for a new project.
+            %
+            %   It recomputes a whole parcellation, which is seconds, so it
+            %   says so first: nothing else would explain the pause.
+            app.showMessage('Working out the colours again...');
+            drawnow;
+            try
+                [~, ~, app.Caches] = ielec.colourCaches( ...
+                    [], app.Project, app.Work);
+            catch err
+                % No colours is better than the colours of something else.
+                % A cache with the wrong number of rows does not raise
+                % where it is used: MATLAB refuses the FaceVertexCData and
+                % prints it to the command window, which is the one place
+                % this window cannot show anything.
+                app.Caches = struct();
+                app.showMessage(['Could not work out the colours: ' ...
+                    err.message]);
+            end
+        end
+
+        function dummyMaskPressed(app)
+            %DUMMYMASKPRESSED  A mask of ones, where there is no real one.
+            %
+            %   IELEC.DUMMYMASK replaces project.mask whatever is in it, and
+            %   in the old window this was reachable only behind the CT
+            %   flow's own confirmation (electrodes_gui.m:504). Asked for
+            %   here instead, and only when there is something to lose.
+            if ~app.hasProject(), return, end
+            if has(app.Project, 'mask')
+                answer = uiconfirm(app.UIFigure, ...
+                    ['This project already has a brain mask. A mask of ' ...
+                     'ones replaces it, and everything that reads the ' ...
+                     'mask then reads the whole head.'], ...
+                    'Use a mask of ones', ...
+                    'Options', {'Replace it', 'Cancel'}, ...
+                    'DefaultOption', 2, 'CancelOption', 2, 'Icon', 'warning');
+                if ~strcmp(answer, 'Replace it'), return, end
+            end
+            try
+                [app.Project, app.Work] = ielec.dummyMask( ...
+                    [], app.Project, app.Work);
+            catch err
+                app.showMessage(err.message);
+                return
+            end
+            app.showMessage(['A mask of ones is in the project. ' ...
+                'Anything that reads the mask now reads the whole head.']);
+            app.markFiles();
+            app.redrawAll();
+        end
+
+        function trimPressed(app)
+            %TRIMPRESSED  Crop the volumes to what the mask covers.
+            %
+            %   IELEC.TRIMIMAGES says of itself, in capitals, that it
+            %   cannot be undone, and the menu row this replaces was
+            %   'Trim the images...' - the ellipsis promising a question.
+            %   Here is the question.
+            if ~app.hasProject(), return, end
+            answer = uiconfirm(app.UIFigure, ...
+                ['Trimming crops the MRI, the CT, the mask and the ' ...
+                 'parcellation to the box the brain mask covers, with a ' ...
+                 '10 mm margin. What falls outside is gone from the ' ...
+                 'project and cannot be brought back. The files on disk ' ...
+                 'are untouched, so a project can be built again from ' ...
+                 'them.'], ...
+                'Trim the images', ...
+                'Options', {'Trim them', 'Cancel'}, ...
+                'DefaultOption', 2, 'CancelOption', 2, 'Icon', 'warning');
+            if ~strcmp(answer, 'Trim them'), return, end
+            try
+                [app.Project, app.Work, report] = ielec.trimImages( ...
+                    [], app.Project, app.Work);
+            catch err
+                app.showMessage(err.message);
+                return
+            end
+
+            % the voxel the cursor is on is a voxel of a volume that has
+            % just changed size, so it cannot be kept
+            D = size(app.Project.T1.img);
+            app.Voxel = round(D / 2);
+            app.Mixed = app.blendVolumes();
+
+            % REPORT.TRIMMED is not the test: IELEC.TRIMIMAGES names every
+            % volume it indexed, whether or not the box was smaller than
+            % the volume, so with an MRI in the project it is never empty.
+            % What it was cropped to against what it was is the test.
+            if isequal(report.after, report.before)
+                app.showMessage('Nothing to trim: the box is already the volume.');
+            else
+                app.showMessage(sprintf( ...
+                    'Trimmed %s to %d x %d x %d - %.0f%% of the volume kept.', ...
+                    strjoin(report.trimmed, ', '), D, 100 * report.kept));
+                % IELEC.TRIMIMAGES's own help, under THE COLOUR CACHES:
+                % wmparcColors is one colour per voxel, it is not in the
+                % project so it cannot be cropped there, and after a trim
+                % it no longer matches the parcellation. Left alone it
+                % paints one region's colours over another, at the wrong
+                % scale, without raising anything.
+                app.rebuildCaches();
+            end
+            app.markFiles();
+            app.redrawAll();
+        end
+
+        function aboutPressed(app)
+            %ABOUTPRESSED  What this is.
+            uiconfirm(app.UIFigure, { ...
+                'iElectrodes 2'
+                ''
+                'Localization of intracranial electrodes on CT and MRI.'
+                'RITMO / FRONT Neurolab, University of Oslo.'
+                ''
+                ['This window is the frontend. What it does, it does ' ...
+                 'through the ielec layer, so the science is the same ' ...
+                 'whatever asks for it.']}, ...
+                'About iElectrodes', 'Options', {'Close'}, 'Icon', 'info');
+        end
+
+        function yes = centreWanted(app)
+            %CENTREWANTED  Is the Centre the surfaces box ticked?
+            %
+            %   True when the Project tab is not up to be asked, because
+            %   that is what the old window recommended every time it
+            %   asked (electrodes_gui.m:1076).
+            yes = true;
+            if isfield(app.Controls, 'centreSurfaces') && ...
+                    isvalid(app.Controls.centreSurfaces)
+                yes = logical(app.Controls.centreSurfaces.Value);
+            end
+        end
+
+        function f = volumeFilter(~)
+            %VOLUMEFILTER  The file types a volume is read from.
+            f = {'*.nii;*.nii.gz;*.img;*.hdr', ...
+                    'Volumes (*.nii, *.nii.gz, *.img)'
+                 '*.*', 'All files'};
         end
 
         function buildEnvelopePressed(app)
@@ -2541,101 +2978,42 @@ classdef iElectrodes2 < matlab.apps.AppBase
         end
 
         % ----------------------------------------------------------
-        function buildMenus(app)
-            % The design notes keep as a menu what is an action or a
-            % setting, rather than a control belonging to one step. Each
-            % item names the layer function it will call, so the list can be
-            % checked against the layer rather than guessed at.
-            f = app.UIFigure;
-
-            m = uimenu(f, 'Text', '&Project');
-            app.menuItems(m, {
-                'New project',              'ielec.newProject'
-                'Open project...',          '@open'
-                'Save project',             '@save'
-                '---',                      ''
-                'Load CT...',               'ielec.loadCT'
-                'Load brain mask...',       'ielec.loadMask'
-                'Use a mask of ones',       'ielec.dummyMask'
-                'Load atlas...',            'ielec.loadAnatomy'
-                'Load surfaces...',         'ielec.loadSurfaces'
-                'Load annotations...',      'ielec.loadAnnotations'
-                'Build the envelope',       'ielec.buildEnvelope'
-                'Trim the images...',       'ielec.trimImages'
-                '---',                      ''
-                'Space: native or MNI...',  ''
-                'Processing history...',    ''});
-
-            m = uimenu(f, 'Text', '&Settings');
-            app.menuItems(m, {
-                'Layout...',                ''
-                'Colours and fonts...',     ''
-                'Options...',               'ielec.setOptions'});
-
-            m = uimenu(f, 'Text', '&Help');
-            app.menuItems(m, {
-                'Help',                     ''
-                'About iElectrodes',        ''});
-        end
-
-        function menuItems(app, parent, rows)
-            for k = 1:size(rows, 1)
-                if strcmp(rows{k,1}, '---'), continue, end
-                item = uimenu(parent, 'Text', rows{k,1}, 'Enable', 'off');
-                if strcmp(rows{k,2}, '@open')
-                    item.Enable = 'on';
-                    item.MenuSelectedFcn = @(~,~) app.openProject();
-                    rows{k,2} = 'ielec.openProject';
-                end
-                if strcmp(rows{k,2}, '@save')
-                    item.Enable = 'on';
-                    item.MenuSelectedFcn = @(~,~) app.saveProject();
-                    rows{k,2} = 'ielec.saveProject';
-                end
-                if k > 1 && strcmp(rows{k-1,1}, '---')
-                    item.Separator = 'on';
-                end
-                if ~isempty(rows{k,2})
-                    item.Tooltip = ['will call ' rows{k,2}];
-                end
-            end
-        end
-
-        % ----------------------------------------------------------
         function buildTopBar(app)
             app.TopBar = uigridlayout(app.Root, [1 4]);
             app.TopBar.Layout.Row  = 1;
-            app.TopBar.ColumnWidth = {130, 'fit', '1x', 'fit'};
+            app.TopBar.ColumnWidth = {'fit', '1x', 'fit', 'fit'};
             app.TopBar.RowHeight   = {'1x'};
             app.TopBar.Padding     = [0 0 0 0];
             app.TopBar.ColumnSpacing = 14;
 
-            name = uilabel(app.TopBar, 'Text', 'iElectrodes 2');
-            name.Layout.Column = 1;
-            name.FontSize = 16;
-            name.FontWeight = 'bold';
-
-            % the five steps. Toggle buttons rather than a uitabgroup,
-            % because a tab group would take the views with it and the
-            % whole point is that they stay.
-            steps = uigridlayout(app.TopBar, [1 numel(app.STEPS)]);
-            steps.Layout.Column = 2;
-            steps.ColumnWidth = repmat({86}, 1, numel(app.STEPS));
+            % Toggle buttons rather than a uitabgroup, because a tab group
+            % would take the views with it and the whole point is that
+            % they stay. The window's name is not among them any more: the
+            % title bar says it already, and the room is wanted for the
+            % two tabs that came in from the menu bar.
+            near  = app.TABS(1:end-1);
+            steps = uigridlayout(app.TopBar, [1 numel(near)]);
+            steps.Layout.Column = 1;
+            steps.ColumnWidth = repmat({86}, 1, numel(near));
             steps.RowHeight   = {28};
             steps.Padding     = [0 0 0 0];
             steps.ColumnSpacing = 4;
-            for k = 1:numel(app.STEPS)
-                s = app.STEPS{k};
-                b = uibutton(steps, 'state', 'Text', s);
-                b.Layout.Column = k;
-                b.Tooltip = sprintf('Step %d', k);
-                b.ValueChangedFcn = @(src,~) app.stepClicked(s, src);
-                app.StepButtons.(s) = b;
+            for k = 1:numel(near)
+                app.addTab(steps, near{k}, k);
             end
 
             app.FileLabel = uilabel(app.TopBar, 'Text', '(no project open)');
-            app.FileLabel.Layout.Column = 3;
+            app.FileLabel.Layout.Column = 2;
             app.FileLabel.HorizontalAlignment = 'right';
+
+            % and the last tab on its own at the far end, away from the
+            % six, because nothing in it belongs to the work
+            far = uigridlayout(app.TopBar, [1 1]);
+            far.Layout.Column = 3;
+            far.ColumnWidth   = {96};
+            far.RowHeight     = {28};
+            far.Padding       = [0 0 0 0];
+            app.addTab(far, app.TABS{end}, 1);
 
             app.ThemeSwitch = uiswitch(app.TopBar, 'slider', ...
                 'Items', {'light', 'dark'});
@@ -2643,6 +3021,35 @@ classdef iElectrodes2 < matlab.apps.AppBase
             app.ThemeSwitch.Value = 'light';
             if app.Theme.isDark, app.ThemeSwitch.Value = 'dark'; end
             app.ThemeSwitch.ValueChangedFcn = @(src,~) app.switchTheme(src.Value);
+        end
+
+        function addTab(app, parent, name, column)
+            %ADDTAB  One of the strip's toggle buttons.
+            %
+            %   The tooltip says which step of the work it is, for the
+            %   five that are one. Project and iElectrodes say what they
+            %   are instead, because numbering them would put them in a
+            %   sequence they are not part of.
+            b = uibutton(parent, 'state', 'Text', name);
+            b.Layout.Column = column;
+            k = find(strcmp(app.STEPS, name));
+            if isempty(k)
+                switch name
+                    case 'Project'
+                        b.Tooltip = 'The project, and the files in it';
+                    case 'iElectrodes'
+                        b.Tooltip = 'Layout, colours, options and help';
+                    otherwise
+                        % a tab added to TABS and nowhere else would
+                        % otherwise borrow whichever words came last
+                        error('iElectrodes2:badTab', ...
+                            'iElectrodes2: no tooltip for the tab ''%s''.', name);
+                end
+            else
+                b.Tooltip = sprintf('Step %d of %d', k, numel(app.STEPS));
+            end
+            b.ValueChangedFcn = @(src,~) app.stepClicked(name, src);
+            app.StepButtons.(name) = b;
         end
 
         function stepClicked(app, name, src)
@@ -2737,7 +3144,7 @@ classdef iElectrodes2 < matlab.apps.AppBase
             [msg, mg] = app.panelWithHeader(bottom, 'messages', 'Messages');
             msg.Layout.Column = 2;
             app.MessageBox = uitextarea(mg, 'Editable', 'off', 'Value', ...
-                {'iElectrodes 2 - open a project from the Project menu.'});
+                {'iElectrodes 2 - open a project from the Project tab.'});
             app.setSizer('messages', @(~) app.sizeFootRow());
         end
 
@@ -2895,8 +3302,8 @@ classdef iElectrodes2 < matlab.apps.AppBase
         % ----------------------------------------------------------
         function showStep(app, name)
             app.Step = name;
-            for k = 1:numel(app.STEPS)
-                s = app.STEPS{k};
+            for k = 1:numel(app.TABS)
+                s = app.TABS{k};
                 app.StepButtons.(s).Value = strcmp(s, name);
             end
 
@@ -2922,6 +3329,50 @@ classdef iElectrodes2 < matlab.apps.AppBase
 
             % what each step asks for, from the design notes
             switch name
+                case 'Project'
+                    % The old Project menu, as a panel. What each row
+                    % calls: IELEC.NEWPROJECT, IELEC.OPENPROJECT,
+                    % IELEC.SAVEPROJECT, IELEC.LOADCT, IELEC.LOADMASK,
+                    % IELEC.DUMMYMASK, IELEC.TRIMIMAGES,
+                    % IELEC.LOADANATOMY, IELEC.LOADSURFACES twice - once
+                    % for the pial surfaces and once, with target
+                    % 'envelope', for the smooth cortical envelope - and
+                    % IELEC.LOADANNOTATIONS.
+                    %
+                    % What the project has is not repeated here: the
+                    % design notes put that on the bottom bar, where
+                    % STATUSLINE already prints it.
+                    spec = {
+                        'projectfile', 'This project', {
+                            'New project',                 'button', 'newProject'
+                            'Open project / Save project', 'pair',   'openSave'}
+                        'images',      'Images', {
+                            'Load CT',                     'file',   'fileCT'
+                            'Load brain mask',             'file',   'fileMask'
+                            'Use a mask of ones',          'button', 'dummyMask'
+                            'Trim the images',             'button', 'trimNow'}
+                        'anatfiles',   'Anatomy files', {
+                            'Load atlas',                  'file',   'fileAtlas'
+                            'Load surfaces',               'file',   'filePial'
+                            'Load envelope',               'file',   'fileEnvelope'
+                            'Load annotations',            'file',   'fileAnnot'
+                            'Centre the surfaces',         'check',  'centreSurfaces'}
+                        };
+                case 'iElectrodes'
+                    % What the Settings and Help menus held. Only About
+                    % answers for itself so far; the other four were
+                    % disabled as menu items and are disabled here, which
+                    % is at least honest about what the window can do.
+                    spec = {
+                        'look',  'Layout, colours and fonts', {
+                            'Layout...',                   'button', 'layoutOpts'
+                            'Colours and fonts...',        'button', 'colourOpts'}
+                        'opts',  'Options', {
+                            'Options...',                  'button', 'optionsNow'}
+                        'about', 'About and help', {
+                            'Help',                        'button', 'helpNow'
+                            'About iElectrodes',           'button', 'aboutNow'}
+                        };
                 case 'Localize'
                     spec = {
                         'threshold', 'CT threshold', {
@@ -3004,6 +3455,59 @@ classdef iElectrodes2 < matlab.apps.AppBase
             % What a control does is the window's, not the section builder's:
             % the builder makes the shape, this says what it means.
             switch name
+                case 'Project'
+                    app.Controls.newProject.ButtonPushedFcn = ...
+                        @(~,~) app.newProjectPressed();
+                    both = app.Controls.openSave;
+                    both(1).ButtonPushedFcn = @(~,~) app.openProject();
+                    both(2).ButtonPushedFcn = @(~,~) app.saveProject();
+
+                    % one method for all six, because they differ only in
+                    % the filter, the field and the function
+                    loads = {'fileCT',       'ct'
+                             'fileMask',     'mask'
+                             'fileAtlas',    'atlas'
+                             'filePial',     'pial'
+                             'fileEnvelope', 'envelope'
+                             'fileAnnot',    'annotations'};
+                    for k = 1:size(loads, 1)
+                        what = loads{k,2};
+                        app.Controls.(loads{k,1}).ButtonPushedFcn = ...
+                            @(~,~) app.loadFilePressed(what);
+                    end
+
+                    app.Controls.dummyMask.ButtonPushedFcn = ...
+                        @(~,~) app.dummyMaskPressed();
+                    app.Controls.trimNow.ButtonPushedFcn = ...
+                        @(~,~) app.trimPressed();
+
+                    % The old window asked this in a dialog after the two
+                    % file names and recommended Yes (electrodes_gui.m
+                    % :1256). A checkbox that is already ticked says the
+                    % same thing without stopping to ask every time.
+                    app.Controls.centreSurfaces.Value = true;
+                    app.Controls.centreSurfaces.Tooltip = ['Move the ' ...
+                        'surfaces to the centre of the MRI as they are ' ...
+                        'read. Applies to the surfaces, the envelope ' ...
+                        'and the annotations.'];
+
+                    app.markFiles();
+
+                case 'iElectrodes'
+                    % Four of the five did nothing as menu items and do
+                    % nothing here. Disabled rather than silent: a button
+                    % that looks live and does nothing is the thing this
+                    % window has been getting wrong.
+                    for n = {'layoutOpts', 'colourOpts', 'optionsNow', 'helpNow'}
+                        app.Controls.(n{1}).Enable = 'off';
+                    end
+                    app.Controls.colourOpts.Tooltip = ...
+                        'Light and dark are on the switch at the top right';
+                    app.Controls.optionsNow.Tooltip = ...
+                        'will call ielec.setOptions';
+                    app.Controls.aboutNow.ButtonPushedFcn = ...
+                        @(~,~) app.aboutPressed();
+
                 case 'Localize'
                     r = app.Controls.ctRange;
                     % A step's controls are built fresh each time it is
@@ -3464,6 +3968,22 @@ classdef iElectrodes2 < matlab.apps.AppBase
                     for i = 1:n
                         uibutton(c, 'Text', bits{i});
                     end
+                case 'file'
+                    % A load button, and beside it whether the project has
+                    % that file yet - the tick or cross the design notes of
+                    % 12 November ask for. MARKFILES writes them; the tick
+                    % is CHAR rather than the character itself, as the dot
+                    % in STATUSLINE is, so the file stays plain text.
+                    c = uigridlayout(parent, [1 2]);
+                    c.Padding = [0 0 0 0];
+                    c.ColumnWidth = {'1x', 22};
+                    c.ColumnSpacing = 4;
+                    uibutton(c, 'Text', label);
+                    m = uilabel(c, 'Text', '', 'HorizontalAlignment', 'center');
+                    m.Tooltip = 'whether the project has this yet';
+                    if ~isempty(name)
+                        app.Marks.(name) = m;
+                    end
                 case 'range'
                     c = uigridlayout(parent, [1 3]);
                     c.Padding = [0 0 0 0];
@@ -3716,9 +4236,9 @@ classdef iElectrodes2 < matlab.apps.AppBase
                 g.BackgroundColor = t.bg;
             end
 
-            % the step that is current wears the accent
-            for k = 1:numel(app.STEPS)
-                b = app.StepButtons.(app.STEPS{k});
+            % the tab that is current wears the accent
+            for k = 1:numel(app.TABS)
+                b = app.StepButtons.(app.TABS{k});
                 if b.Value
                     b.BackgroundColor = t.acc;
                     b.FontColor       = t.accInk;
