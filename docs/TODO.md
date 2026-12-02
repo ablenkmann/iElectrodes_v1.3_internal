@@ -435,9 +435,6 @@ change, and Alejandro should know it.
 
 **Still to do from the notes**, in the order they are worth doing:
 
-- **The Localize switch.** The notes now make Clustering and Modeling a
-  choice - "if clustering selected", "if grid fit selected" - where this
-  window shows both sections at once.
 - **The anatomical label in the Cursor box**, which is still the hard-coded
   `(no anatomical label)`. The notes ask for the current coordinates *and*
   the current anatomical label, always visible, which is also item 4 of the
@@ -459,3 +456,78 @@ change, and Alejandro should know it.
   though it reads its length for the saved mark. It belongs in the Project
   tab beside Info about this project, and it is the one row of the old menu
   that did not come across.
+
+**Localize becomes a choice, 2 December 2026.** The design notes make this
+step a switch - "Localize -> Switch (Clustering or Modeling)", then
+"Clustering and Indexing (if clustering selected)" and "Fit a model (if
+grid fit selected)" - where the window showed both sections at once. They
+are two ways to the same array and they are not used together, and
+`ielec.fitArray` says so from the other side: a fit does not touch the
+contacts in progress and is held only to anchors, which is Alejandro's
+answer in `docs/OPEN_QUESTIONS.md` item 40. So the step now builds the
+chosen route and not the other one, and the threshold, which both routes
+read, stays above the switch where both can see it.
+
+What the two share is the kind and the size of the array. Both ask for
+them - the notes list "Type and size options" under the indexing and
+"Types" with "Electrode distance" under the fit - and the step is rebuilt
+every time it is shown and every time the switch moves, so the controls
+cannot be where that answer lives. `APP.ARRAYKIND` and `APP.LATTICE` hold
+it, the way `APP.THR` already held the thresholds, and the boxes are a
+view of them. That also fixes something that was wrong before the switch
+existed: leaving Localize and coming back put the kind at Depth and the
+size at one by one, whatever had been typed, and the next Index or Fit
+would have used those instead.
+
+The spacing is the fit's question only. A clustering has its contacts
+already placed, so how far apart they should be is not asked, and the
+indexing route shows two boxes rather than three. Which of the two are
+read at all depends on the kind as well, and `showLatticeBoxes` now greys
+the ones this route will not read rather than only the one the old
+`showRowsBox` did: rows is a grid's question in both routes, and columns
+is the fit's question for every kind - `ielec.fitArray` calls it contacts
+per row - but not the indexing's, which sends it for a grid, counts it
+itself for a strip, and does not send it at all for a depth.
+
+Each route also gained the counter the notes ask for in both of them -
+"Counter with the number of electrodes", "Counter with the number of
+anchors (same function)" - and it is one function for the two, as the
+notes say. They count `work.GS` and `work.anchors`, the two lists that are
+not in an array yet.
+
+`docs/OPEN_QUESTIONS.md` item 40 reads that pair of counters in the notes
+as "one button, one variable and one counter, wearing two names", which is
+what it was when both panels drew on `work.GS`. Alejandro's answer there
+made the two lists genuinely separate and asked for "two buttons, one for
+each procedure"; it says nothing about counters. So these are two counters
+over two variables rather than one wearing two names - which follows from
+his answer, but is this window's own reading of it, not something item 40
+specifies.
+
+**Then the review**, which caught one thing this change broke and one it
+made silent.
+
+Add anchor by hand is the only control in the window that fills
+`work.anchors`, and it is on the modeling route. Delete, Clear and Undo
+are the clustering route's, and before the switch both sections were on
+screen together. Built apart, the modeling route could put an anchor down
+and not pick it up - exactly the trap `removeHere` says in its own comment
+it exists to close, since `work.anchors` reaches the `.iel` and an anchor
+left in one silently holds the next fit to itself. Flipping back to the
+other route is not a way out either: its Delete tries the contacts first
+and only falls through to the anchors when nothing is within 2 mm, and
+Clear never touches them at all - `ielec.clearCoordinates` defaults
+`cfg.group` to the contacts. So the modeling route carries its own Delete
+and Undo now. Delete there names the anchors and takes nothing else,
+because the contacts in progress are not shown on that route and a Delete
+that took one would take what the user cannot see. Undo is the same call
+both times: `ielec.undoCoordinates` swaps the anchors along with the
+contacts.
+
+The silent one: `ielec.acceptArray` clears the contacts in progress, so
+Fit consumes them, as the Index button's own pairing does and as the Fit
+button has always done. The sentence above - that a fit does not touch the
+contacts in progress - is true of `ielec.fitArray` and not of the button,
+which accepts the array afterwards. With the two sections on screen
+together the count said so; on the modeling route alone there is no count
+of them, so the message says it instead, and Undo brings them back.

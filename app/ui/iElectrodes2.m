@@ -88,6 +88,14 @@ classdef iElectrodes2 < matlab.apps.AppBase
         SphereCount double = 0      % how many spheres this drawing has made
         Thr         double = []     % the thresholds in the CT's own units
         DenoiseK    double = 1      % and the denoise kernel beside them
+        % The Localize step is built fresh every time it is shown and
+        % every time its own switch moves, so what the user chose there
+        % is held here rather than in the controls: a kind that went back
+        % to Depth, or a size that went back to one by one, would index
+        % or fit the next array as something it is not.
+        LocalizeMode char = 'Clustering'  % or 'Modeling'
+        ArrayKind   char = 'Depth'      % Grid, Strip or Depth
+        Lattice     double = [1 1 1]    % rows, columns, spacing in mm
         SurfaceAlpha double = 0.5  % the old AlphaSlider's own default
         FrameNext   logical = true  % the next 3-D draw places the camera
         FrameVoxelsNext logical = true  % and the next voxel draw
@@ -282,6 +290,16 @@ classdef iElectrodes2 < matlab.apps.AppBase
             app.SavedSteps = app.stepsWorthSaving();
             app.draw3D();
             app.markFiles();
+            app.showCounts();
+
+            % APP.ARRAYKIND, APP.LATTICE and APP.LOCALIZEMODE are left
+            % alone on purpose, and they are the exception to the sentence
+            % above. They describe the array the user is about to
+            % localize, not the project: unlike APP.THR they are not in
+            % any volume's units, so a grid of 8 by 8 at 3.5 mm means the
+            % same thing in the next patient. 1.020 asked in a dialog
+            % every time and so remembered nothing, which is the one thing
+            % here that is deliberately not faithful to it.
         end
 
         function goTo(app, voxel)
@@ -2585,6 +2603,7 @@ classdef iElectrodes2 < matlab.apps.AppBase
         function redrawAll(app)
             app.redrawPlanes();
             app.draw3D();
+            app.showCounts();
         end
 
         function clusterPressed(app)
@@ -2656,29 +2675,123 @@ classdef iElectrodes2 < matlab.apps.AppBase
             end
         end
 
-        function pickArrayKind(app, src)
-            %PICKARRAYKIND  One of the three, never none and never two.
-            app.pickOne(src, 'arrayType');
-            app.showRowsBox();
+        function localizeModePressed(app, src)
+            %LOCALIZEMODEPRESSED  Change which route the Localize step shows.
+            %
+            %   The two routes are sections, and SHOWSTEP is what builds
+            %   them, so moving the switch rebuilds the step - which
+            %   deletes the button that is calling this. That is safe, and
+            %   it is what keeps one set of controls rather than two: the
+            %   kind and the size live in APP.ARRAYKIND and APP.LATTICE,
+            %   so they come back on the other side of the switch as they
+            %   were left.
+            if strcmp(app.LocalizeMode, src.Text)
+                % the one already down, pressed again: a segment is one
+                % answer, so it stays down rather than toggling off
+                src.Value = true;
+                return
+            end
+            app.LocalizeMode = src.Text;
+            app.showStep('Localize');
         end
 
-        function showRowsBox(app)
-            %SHOWROWSBOX  Rows is a grid's question, and only a grid's.
+        function pickArrayKind(app, src)
+            %PICKARRAYKIND  One of the three, never none and never two.
+            app.ArrayKind = src.Text;
+            app.pickOne(src, 'arrayType');
+            app.showLatticeBoxes();
+        end
+
+        function latticeChanged(app)
+            %LATTICECHANGED  Keep the lattice where the step can find it.
             %
-            %   A strip and a depth are one row, which both buttons force
-            %   - IELEC.FITARRAY and IELEC.INDEXARRAY each refuse anything
-            %   else. A box that is read for one kind and overwritten for
-            %   the other two should not look the same in all three.
-            if ~isfield(app.Controls, 'gridSize'), return, end
-            box = app.Controls.gridSize;
+            %   The boxes come and go with the step and with the switch
+            %   above it; the numbers they hold do not. Called from the
+            %   boxes, and again by the two buttons that read them, so
+            %   that a number typed and not committed before the button
+            %   was pressed is still the number used.
+            if ~isfield(app.Controls, 'lattice'), return, end
+            box = app.Controls.lattice;
+            for i = 1:min(numel(box), numel(app.Lattice))
+                if isvalid(box(i))
+                    app.Lattice(i) = box(i).Value;
+                end
+            end
+        end
+
+        function showLatticeBoxes(app)
+            %SHOWLATTICEBOXES  Grey the boxes this route will not read.
+            %
+            %   Rows is a grid's question in both routes, but for two
+            %   different reasons. IELEC.FITARRAY refuses cfg.rows other
+            %   than 1 for a strip or a depth. IELEC.INDEXARRAY forces
+            %   nothing: it reads rows and columns only for cfg.shape
+            %   'grid', where it requires their product to be the number
+            %   of contacts, and for 'depth' it never reads them at all.
+            %   It is INDEXPRESSED that sends rows 1 for a strip.
+            %
+            %   Columns is a question for the fit whatever the kind -
+            %   IELEC.FITARRAY calls it contacts per row and wants it for
+            %   a depth as much as for a grid - and not a question for the
+            %   indexing, which has the contacts already: INDEXPRESSED
+            %   sends columns for a grid, counts them itself for a strip,
+            %   and does not send it at all for a depth. A box that is
+            %   read for one kind and overwritten for the other two should
+            %   not look the same in all three.
+            if ~isfield(app.Controls, 'lattice'), return, end
+            box = app.Controls.lattice;
             if ~all(isvalid(box)), return, end
-            box(1).Enable = matlab.lang.OnOffSwitchState( ...
-                strcmp(app.arrayKind(), 'Grid'));
+            isGrid = strcmp(app.arrayKind(), 'Grid');
+            box(1).Enable = matlab.lang.OnOffSwitchState(isGrid);
+            if numel(box) >= 2
+                box(2).Enable = matlab.lang.OnOffSwitchState(isGrid || ...
+                    ~strcmp(app.LocalizeMode, 'Clustering'));
+            end
         end
 
         function name = arrayKind(app)
             %ARRAYKIND  Which of Grid, Strip and Depth is chosen.
-            name = app.chosenIn('arrayType', 'Depth');
+            %
+            %   The property, not the buttons: they are rebuilt with the
+            %   step and with the switch above it.
+            name = app.ArrayKind;
+        end
+
+        function showCounts(app)
+            %SHOWCOUNTS  How many contacts are in progress, how many anchors.
+            %
+            %   The counter the design notes ask for in both routes -
+            %   "Counter with the number of electrodes" in the clustering
+            %   one, "Counter with the number of anchors (same function)"
+            %   in the modeling one - and one function for the two, as the
+            %   notes say. Only the route on show has its label, so each
+            %   is written only where there is something to write on.
+            %
+            %   Both lists are work's and neither is in an array yet:
+            %   contacts in progress are work.GS, which Index consumes,
+            %   and anchors are work.anchors, which a fit held to them
+            %   would consume. That is why they are counted here and not
+            %   in the Arrays table.
+            app.writeCount('contactCount', ...
+                size(fieldOrNumeric(app.Work, 'GS'), 1), ...
+                'contact', 'in progress');
+            app.writeCount('anchorCount', ...
+                size(fieldOrNumeric(app.Work, 'anchors'), 1), ...
+                'anchor', 'set');
+        end
+
+        function writeCount(app, name, n, word, tail)
+            %WRITECOUNT  One counter's line: how many, then of what.
+            if ~isfield(app.Controls, name), return, end
+            c = app.Controls.(name);
+            if ~all(isvalid(c)), return, end
+            if n == 0
+                c.Text = sprintf('No %ss %s', word, tail);
+            elseif n == 1
+                c.Text = sprintf('1 %s %s', word, tail);
+            else
+                c.Text = sprintf('%d %ss %s', n, word, tail);
+            end
         end
 
         function n = contactsToNumber(app, cfg)
@@ -2711,6 +2824,7 @@ classdef iElectrodes2 < matlab.apps.AppBase
             %   right. IELEC.INDEXARRAY takes both through cfg.index.
             if ~app.hasProject(), return, end
 
+            app.latticeChanged();   % whatever the boxes hold now
             cfg   = [];
             fresh = ~isempty(fieldOrNumeric(app.Work, 'GS'));
             if ~fresh
@@ -2726,8 +2840,8 @@ classdef iElectrodes2 < matlab.apps.AppBase
             switch app.arrayKind()
                 case 'Grid'
                     cfg.shape   = 'grid';
-                    cfg.rows    = app.Controls.gridSize(1).Value;
-                    cfg.columns = app.Controls.gridSize(2).Value;
+                    cfg.rows    = app.Lattice(1);
+                    cfg.columns = app.Lattice(2);
 
                 case 'Strip'
                     % A STRIP IS A GRID OF ONE ROW, and it has to be asked
@@ -2792,8 +2906,13 @@ classdef iElectrodes2 < matlab.apps.AppBase
             app.redrawAll();
         end
 
-        function removeHere(app)
-            %REMOVEHERE  Take out the contact nearest the cursor.
+        function removeHere(app, only)
+            %REMOVEHERE  Take out the contact or anchor nearest the cursor.
+            %
+            %   ONLY 'anchors' looks at the anchors and at nothing else,
+            %   which is what the modeling route's Delete means. Left out,
+            %   it is the clustering route's Delete, described below.
+            if nargin < 2, only = ''; end
             if ~app.hasProject(), return, end
             mm = mesh2AnatSpace(app.Voxel, app.Project.S2);
 
@@ -2805,14 +2924,21 @@ classdef iElectrodes2 < matlab.apps.AppBase
             % reaches the .iel, and an anchor left in one silently holds
             % the next fit to itself.
             try
-                [app.Project, app.Work, gone] = ielec.removeCoordinate( ...
-                    struct('coordinate', mm), app.Project, app.Work);
-                word = 'Contact';
-                if ~gone
+                if strcmp(only, 'anchors')
                     [app.Project, app.Work, gone] = ielec.removeCoordinate( ...
                         struct('coordinate', mm, 'group', 'anchors'), ...
                         app.Project, app.Work);
                     word = 'Anchor';
+                else
+                    [app.Project, app.Work, gone] = ielec.removeCoordinate( ...
+                        struct('coordinate', mm), app.Project, app.Work);
+                    word = 'Contact';
+                    if ~gone
+                        [app.Project, app.Work, gone] = ...
+                            ielec.removeCoordinate(struct('coordinate', mm, ...
+                            'group', 'anchors'), app.Project, app.Work);
+                        word = 'Anchor';
+                    end
                 end
             catch err
                 app.showMessage(err.message);
@@ -2820,8 +2946,10 @@ classdef iElectrodes2 < matlab.apps.AppBase
             end
             if gone
                 app.showMessage([word ' removed.']);
-            else
+            elseif strcmp(only, 'anchors')
                 % the layer reports rather than raises, so say so plainly
+                app.showMessage('No anchor within 2 mm of the cursor.');
+            else
                 app.showMessage('No contact or anchor within 2 mm of the cursor.');
             end
             app.redrawAll();
@@ -2875,7 +3003,9 @@ classdef iElectrodes2 < matlab.apps.AppBase
             %
             %   The size and spacing come from the three boxes above the
             %   button, and the kind from the Type beside them - the same
-            %   three the Index button reads. IELEC.FITARRAY proposes the
+            %   three the Index button reads, kept in APP.LATTICE and
+            %   APP.ARRAYKIND so that the switch at the top of the step
+            %   does not throw them away. IELEC.FITARRAY proposes the
             %   array and IELEC.ACCEPTARRAY puts it in, as they are paired
             %   for Index and as the old window pairs them.
             %
@@ -2900,12 +3030,19 @@ classdef iElectrodes2 < matlab.apps.AppBase
             %   ordinary ones. Neither has a box in this panel yet.
             if ~app.hasProject(), return, end
 
+            app.latticeChanged();   % whatever the boxes hold now
+            % IELEC.ACCEPTARRAY clears the contacts in progress, which is
+            % how the Index button's own pairing works and which the Fit
+            % button has always inherited. On this route they are not on
+            % screen and have no count beside them, so the message is the
+            % only place it can be said.
+            nInProgress = size(fieldOrNumeric(app.Work, 'GS'), 1);
             kind = lower(app.arrayKind());
             cfg = [];
             cfg.type    = kind;
-            cfg.rows    = app.Controls.gridSize(1).Value;
-            cfg.columns = app.Controls.gridSize(2).Value;
-            cfg.spacing = app.Controls.gridSize(3).Value;
+            cfg.rows    = app.Lattice(1);
+            cfg.columns = app.Lattice(2);
+            cfg.spacing = app.Lattice(3);
             if ~strcmp(kind, 'grid')
                 % a strip and a depth are one row, which is what
                 % IELEC.FITARRAY's help asks for
@@ -2931,6 +3068,11 @@ classdef iElectrodes2 < matlab.apps.AppBase
                     'is held to an anchor only when it is told which ' ...
                     'contact the anchor is, and that is not wired yet.'], ...
                     said, nAnchor);
+            end
+            if nInProgress > 0
+                said = sprintf(['%s %d contact(s) in progress were cleared ' ...
+                    'by accepting it - Undo brings them back.'], ...
+                    said, nInProgress);
             end
             app.showMessage(said);
             app.redrawAll();
@@ -3374,23 +3516,56 @@ classdef iElectrodes2 < matlab.apps.AppBase
                             'About iElectrodes',           'button', 'aboutNow'}
                         };
                 case 'Localize'
+                    % The design notes of 12 November make this step a
+                    % choice: "Localize -> Switch (Clustering or
+                    % Modeling)", then "Clustering and Indexing (if
+                    % clustering selected)" and "Fit a model (if grid fit
+                    % selected)". They are two ways to the same array and
+                    % they are not used together - one finds the contacts
+                    % in the voxels and numbers them, the other fits a
+                    % model of the array to the voxels and so needs no
+                    % contacts at all - so only the chosen one is built.
+                    % IELEC.FITARRAY says the same thing from the other
+                    % side: the contacts in progress are not touched by a
+                    % fit, and a fit is held only to anchors.
+                    %
+                    % What they share is the threshold above the switch,
+                    % which both read, and the kind and size of the array,
+                    % which both ask for in the words of their own route:
+                    % the notes list "Type and size options" under the
+                    % indexing and "Types" with "Electrode distance" under
+                    % the fit. The spacing is only the fit's question -
+                    % the contacts of an indexing are already placed, so
+                    % how far apart they should be is not asked.
                     spec = {
+                        'method',    'How to find the contacts', {
+                            'Clustering / Modeling', 'segment', 'localizeMode'}
                         'threshold', 'CT threshold', {
                             'CT threshold, low and high', 'range', 'ctRange'
                             'Denoise (voxels)',           'spin',  'denoise'
                             'Brush to select voxels',     'state', 'selectVoxels'}
-                        'cluster',   'Clustering and indexing', {
-                            'Contacts to find',           'spin',   'nContacts'
-                            'Cluster',                    'accent', 'clusterNow'
-                            'Add contact by hand',        'button', 'addByHand'
-                            'Delete / Clear / Undo',      'triple', 'editContacts'
-                            'Index the contacts',         'button', 'indexNow'}
-                        'gridfit',   'Fit a grid model (GridFit)', {
-                            'Type',                       'segment', 'arrayType'
-                            'Rows / Columns / Spacing',   'numbers', 'gridSize'
-                            'Add anchor by hand',         'button',  'addAnchor'
-                            'Fit the model',              'accent',  'fitNow'}
                         };
+                    if strcmp(app.LocalizeMode, 'Clustering')
+                        spec = [spec; {
+                            'cluster', 'Clustering and indexing', {
+                            'Contacts to find',           'spin',    'nContacts'
+                            'Cluster',                    'accent',  'clusterNow'
+                            'Add contact by hand',        'button',  'addByHand'
+                            'Delete / Clear / Undo',      'triple',  'editContacts'
+                            '',                           'count',   'contactCount'
+                            'Type',                       'segment', 'arrayType'
+                            'Rows / Columns',             'numbers', 'lattice'
+                            'Index the contacts',         'button',  'indexNow'}}];
+                    else
+                        spec = [spec; {
+                            'gridfit', 'Fit a model (GridFit)', {
+                            'Type',                       'segment', 'arrayType'
+                            'Rows / Columns / Spacing',   'numbers', 'lattice'
+                            'Add anchor by hand',         'button',  'addAnchor'
+                            'Delete anchor / Undo',       'pair',    'editAnchors'
+                            '',                           'count',   'anchorCount'
+                            'Fit the model',              'accent',  'fitNow'}}];
+                    end
                 case 'Arrays'
                     spec = {
                         'name',     'Name the contacts', {
@@ -3532,58 +3707,113 @@ classdef iElectrodes2 < matlab.apps.AppBase
                         @(src,~) app.selectVoxelsPressed(src);
                     app.Controls.denoise.Limits = [1 5];   % as the old slider
 
-                    app.Controls.nContacts.Limits = [1 Inf];
+                    % Which of the two routes this step is showing. Depth
+                    % and Clustering are what it starts on: clustering is
+                    % how a depth electrode is found, where a grid is
+                    % usually found by fitting the model to it.
+                    modes = app.Controls.localizeMode;
+                    for i = 1:numel(modes)
+                        modes(i).Value = ...
+                            strcmp(modes(i).Text, app.LocalizeMode);
+                        modes(i).ValueChangedFcn = ...
+                            @(src,~) app.localizeModePressed(src);
+                    end
 
                     % Three state buttons are three switches until
-                    % something makes them one choice. Depth is the one
-                    % that starts down: clustering is how a depth
-                    % electrode is found, where a grid is usually found by
-                    % fitting the model to it.
+                    % something makes them one choice. Which one is down
+                    % is APP.ARRAYKIND rather than the buttons, because
+                    % both routes ask for the kind and the step is rebuilt
+                    % between them.
                     kinds = app.Controls.arrayType;
                     for i = 1:numel(kinds)
-                        kinds(i).Value = strcmp(kinds(i).Text, 'Depth');
+                        kinds(i).Value = ...
+                            strcmp(kinds(i).Text, app.ArrayKind);
                         kinds(i).ValueChangedFcn = ...
                             @(src,~) app.pickArrayKind(src);
                     end
 
-                    app.Controls.indexNow.ButtonPushedFcn = ...
-                        @(~,~) app.indexPressed();
+                    % The boxes are a view of APP.LATTICE, and they start
+                    % at 1. The limits keep out what the layer would
+                    % refuse anyway - a zero, a negative or a fractional
+                    % count, and a spacing of zero - so that the complaint
+                    % arrives at the box rather than out of
+                    % IELEC.FITARRAY's cfg check.
+                    %
+                    % WHAT THEY DO NOT KEEP OUT is the default itself:
+                    % pressing Fit without touching them still builds a
+                    % one-contact depth 1 mm long and still reports it as
+                    % a success, which is a wrong array that looks like a
+                    % right one. The old window asked in an empty dialog,
+                    % so an untouched box was a complaint rather than a
+                    % number, and that is still worth having here.
+                    box = app.Controls.lattice;
+                    for i = 1:min(numel(box), 2)
+                        box(i).Limits = [1 Inf];   % rows, then columns
+                        box(i).RoundFractionalValues = 'on';
+                        box(i).Value = app.Lattice(i);
+                    end
+                    if numel(box) >= 3
+                        box(3).Limits = [0 Inf];   % spacing, in mm
+                        box(3).LowerLimitInclusive = 'off';
+                        box(3).Value = app.Lattice(3);
+                    end
+                    for i = 1:numel(box)
+                        box(i).ValueChangedFcn = ...
+                            @(~,~) app.latticeChanged();
+                    end
+                    app.showLatticeBoxes();
 
-                    % An anchor is a point a fit is held to. It is the
-                    % same call as a contact by hand, into the other list
-                    % - IELEC.ADDCOORDINATE's cfg.group - and the views
-                    % already draw work.anchors as squares.
-                    app.Controls.addAnchor.ButtonPushedFcn = ...
-                        @(~,~) app.addHere('anchors', 'anchor');
+                    if strcmp(app.LocalizeMode, 'Clustering')
+                        app.Controls.nContacts.Limits = [1 Inf];
+                        app.Controls.clusterNow.ButtonPushedFcn = ...
+                            @(~,~) app.clusterPressed();
+                        app.Controls.addByHand.ButtonPushedFcn = ...
+                            @(~,~) app.addHere('contacts', 'contact');
 
-                    app.Controls.fitNow.ButtonPushedFcn = ...
-                        @(~,~) app.fitPressed();
+                        % Delete, Clear and Undo, left to right
+                        edit = app.Controls.editContacts;
+                        edit(1).ButtonPushedFcn = @(~,~) app.removeHere();
+                        edit(2).ButtonPushedFcn = @(~,~) app.clearHere();
+                        edit(3).ButtonPushedFcn = @(~,~) app.undoHere();
 
-                    % The three boxes are what the fit is asked for, and
-                    % they start at 1. Without limits, pressing Fit
-                    % without touching them builds a one-contact depth
-                    % 1 mm long and reports it as a success - a wrong
-                    % array that looks like a right one. The old window
-                    % asked in an empty dialog, so an untouched box was a
-                    % complaint rather than a number.
-                    box = app.Controls.gridSize;
-                    box(1).Limits = [1 Inf];   % rows
-                    box(2).Limits = [1 Inf];   % columns
-                    box(1).RoundFractionalValues = 'on';
-                    box(2).RoundFractionalValues = 'on';
-                    box(3).Limits = [0 Inf];   % spacing, in mm
-                    box(3).LowerLimitInclusive = 'off';
-                    app.showRowsBox();
-                    app.Controls.clusterNow.ButtonPushedFcn = ...
-                        @(~,~) app.clusterPressed();
-                    app.Controls.addByHand.ButtonPushedFcn = ...
-                        @(~,~) app.addHere('contacts', 'contact');
+                        app.Controls.indexNow.ButtonPushedFcn = ...
+                            @(~,~) app.indexPressed();
+                    else
+                        % An anchor is a point a fit is held to. It is the
+                        % same call as a contact by hand, into the other
+                        % list - IELEC.ADDCOORDINATE's cfg.group - and the
+                        % views already draw work.anchors as squares.
+                        app.Controls.addAnchor.ButtonPushedFcn = ...
+                            @(~,~) app.addHere('anchors', 'anchor');
 
-                    % Delete, Clear and Undo, left to right
-                    edit = app.Controls.editContacts;
-                    edit(1).ButtonPushedFcn = @(~,~) app.removeHere();
-                    edit(2).ButtonPushedFcn = @(~,~) app.clearHere();
-                    edit(3).ButtonPushedFcn = @(~,~) app.undoHere();
+                        % An anchor that can be put down and not picked up
+                        % is a trap, which is REMOVEHERE's own reason for
+                        % looking at the anchors at all: work.anchors
+                        % reaches the .iel, and one left in it silently
+                        % holds the next fit to itself. Before the switch
+                        % the other section's Delete, Clear and Undo were
+                        % on screen beside Add anchor; they are not any
+                        % more, so this route carries its own two.
+                        %
+                        % Delete here names the anchors and takes nothing
+                        % else. The contacts in progress are not drawn as
+                        % a count on this route, so a Delete that took one
+                        % of them - which is what the other route's does
+                        % first - would take the thing the user cannot
+                        % see. Undo is the same call either way:
+                        % IELEC.UNDOCOORDINATES swaps the anchors along
+                        % with the contacts.
+                        anchorEdit = app.Controls.editAnchors;
+                        anchorEdit(1).ButtonPushedFcn = ...
+                            @(~,~) app.removeHere('anchors');
+                        anchorEdit(2).ButtonPushedFcn = ...
+                            @(~,~) app.undoHere();
+
+                        app.Controls.fitNow.ButtonPushedFcn = ...
+                            @(~,~) app.fitPressed();
+                    end
+
+                    app.showCounts();
 
                 case 'Anatomy'
                     app.showAnatomySpace();
@@ -3984,6 +4214,14 @@ classdef iElectrodes2 < matlab.apps.AppBase
                     if ~isempty(name)
                         app.Marks.(name) = m;
                     end
+                case 'count'
+                    % A read-out rather than a control: how many contacts
+                    % are in progress, or how many anchors are set.
+                    % SHOWCOUNTS writes the whole line, the number and
+                    % what it counts together, because a caption on the
+                    % left and a number on the right is the shape of
+                    % every box above it that is there to be typed in.
+                    c = uilabel(parent, 'Text', label);
                 case 'range'
                     c = uigridlayout(parent, [1 3]);
                     c.Padding = [0 0 0 0];
@@ -4365,6 +4603,11 @@ switch name
         items = {'most probable', 'probabilistic'};
     case 'arrayType'                         % ielec.fitArray, cfg.type
         items = {'Grid', 'Strip', 'Depth'};
+    case 'localizeMode'
+        % The author's own two words for the switch of 12 November. Not
+        % the layer's: which route the window offers is the window's
+        % question, and the two end in the same ielec.acceptArray.
+        items = {'Clustering', 'Modeling'};
     case 'model3d'
         items = {'Dots', 'Spheres', 'True size'};
     otherwise
