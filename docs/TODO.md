@@ -435,10 +435,6 @@ change, and Alejandro should know it.
 
 **Still to do from the notes**, in the order they are worth doing:
 
-- **The anatomical label in the Cursor box**, which is still the hard-coded
-  `(no anatomical label)`. The notes ask for the current coordinates *and*
-  the current anatomical label, always visible, which is also item 4 of the
-  queue.
 - **Messages smaller and narrower.**
 - **Where the space definition belongs.** The notes move "MNI - Native
   space definition" into the Project panel. This window shows it in
@@ -446,6 +442,61 @@ change, and Alejandro should know it.
   `showAnatomySpace` explains why, and 1.020 derived it every time too. It
   is not in the Project panel for that reason, and whether it should appear
   there as a *reading* is Alejandro's to say.
+- **Nothing loads the Harvard-Oxford atlas into `work`.** 1.020 loads it
+  as it opens, in `app/config/defaultGuiVariables.m:15-19`, along with the
+  MNI mesh and hull. This window never does. Not because it may not call
+  that function - rule 8 is about the frontend reaching past the layer
+  into the backend, and this window already calls `defaultColors` and
+  `defaultDisplayOptions` from the same folder - but because what the
+  function does is fill `work`, and `work` is the layer's, which is the
+  thing the restructuring exists to stop the frontend doing.
+  `ielec.startSession` does not load it either - its help says an atlas
+  the caller already had "survives", which is 1.020 having loaded it
+  first - and no `ielec` function does. So in a project whose space is MNI this window cannot
+  label anything: measured on `examples/exampleMNIspace.iel`, which is in
+  MNI space and carries none of `work.MNI_S_matrix`, `work.MNIlabels` or
+  `work.MNIprob`, both `ielec.pointLabel` and `ielec.label` raise
+  `ielec:noAtlas`. The Cursor box now says so instead of breaking the
+  redraw, and Label the contacts reports it, but neither is the fix. The
+  fix is a layer call that puts the three atlases in `work` - and whether
+  it belongs on `ielec.startSession` as an option or in a function of its
+  own is Alejandro's to say.
+- **`anatomicLabelFS` reads off the end of the parcellation.** It indexes
+  a cube of plus and minus the radius around the voxel
+  (`src/labeling/anatomicLabelFS.m:91-92`) and never clamps it to the
+  volume, so a point near a face raises `MATLAB:badsubscript`. Measured on
+  `examples/exampleNativeSpace.iel`, a 175 by 256 by 256 volume at the
+  default radius 2: voxels `[1 1 1]`, `[2 2 2]`, `[175 256 256]` and
+  `[174 255 255]` all raise, `[3 3 3]` answers. So it is every voxel
+  within 2 of a face - the corner of a 2-D view, and every cursor
+  position on the first two slices of any plane. `goTo` clamps the cursor
+  into the volume rather than refusing it, so these are ordinary clicks.
+  1.020 has the same hole and no try, so there it threw out of `updateTAC`
+  and took the crosshairs with it; the Cursor box now says "too near the
+  edge of the volume" instead. The fix is in the backend - clamp the cube,
+  or ask the single voxel at the edge - and it changes what
+  `ielec.label` answers for a contact that close to a face too, so it is
+  not a frontend decision.
+- **The Anatomy tab's labelling settings never reach `work`.** The tab
+  reads `work.options.atlasLabelingRadio` and `atlasLabelingMode` into its
+  two controls and passes them in `cfg` to `ielec.label`; nothing writes
+  them back, because the window never calls `ielec.setOptions`. So the
+  Cursor box, which takes `ielec.pointLabel`'s defaults, labels with the
+  configuration file's settings whatever the tab shows: choose "most
+  probable", press Label, and the contact table fills with plain names
+  while the box goes on showing `44% ...`. `ielec.pointLabel` accepts
+  `cfg.mode` and `cfg.radius`, so the box can be asked the same question -
+  but `ielec.setOptions` fills `work.options` from the defaults and
+  records a step in the history, so calling it on every turn of a spinner
+  is not the answer either. It wants deciding rather than patching, and it
+  is the same question as the disabled Options row below.
+- **The Cursor box is asked for a label while it is folded.**
+  `redrawPlanes` calls `cursorLabel` with no test of
+  `app.Sections.cursor.open`, so a folded box still costs a cube of the
+  parcellation and a reload of `assets/FreeSurferColorLUT.mat` -
+  `anatomicLabelFS` loads it on every call and caches nothing - per cursor
+  move. Guarding it means the fold has to ask for the label back, which is
+  a hook the section builder does not have yet.
 - **Four rows of the iElectrodes tab do nothing** - Layout, Colours and
   fonts, Options, Help - and are disabled, exactly as they were as menu
   items. Options is the one with a layer function waiting
@@ -531,3 +582,78 @@ contacts in progress - is true of `ielec.fitArray` and not of the button,
 which accepts the array afterwards. With the two sections on screen
 together the count said so; on the modeling route alone there is no count
 of them, so the message says it instead, and Undo brings them back.
+
+**The Cursor box says where the cursor is, 2 December 2026.** The design
+notes ask for the current coordinates *and* the current anatomical label,
+always visible. The coordinates were there; the second line was the
+hard-coded `(no anatomical label yet)`. `ielec.pointLabel` answers it and
+was written for exactly this - its own help says so, and says why it does
+as little as it does: the cursor moves often, so it is one call for one
+point. 1.020 asks it in the same place, at the end of its own redraw
+(`electrodes_gui.m:1828-1839`), and this is those two lines with the cases
+they leave out filled in.
+
+Measured on `examples/exampleNativeSpace.iel`, whose session labels in
+`prob` mode at radius 2: at contact 1 of array `G`, x 17.7 y -37.6
+z 67.3, the box reads `97% ctx-rh-caudalmiddlefrontal`, and the same point
+asked in `mode` reads `ctx-rh-caudalmiddlefrontal`. At the middle of the
+volume it reads `unknown`, which is the backend's own word for a voxel
+with no structure, not an empty box.
+
+**What to write when nothing can answer is the frontend's question**,
+which is why the layer reports `report.source` rather than deciding it -
+its help says so, and so does `docs/API_LAYER.md` rule 2. Four cases, none
+of them the user's fault. With no parcellation and a project not in MNI
+space the source is `none` and the box keeps 1.020's own words, "No Native
+Atlas loaded"; measured by emptying `project.wmparc`. In MNI space with no
+template atlas in `work` the layer raises `ielec:noAtlas` and the box says
+"No MNI atlas loaded" - see the entry above, and note that this is not
+only a project that really is in MNI space: `checkProjectStructure`
+defaults `currentSpace` to `'MNI'` for a file with no space and no
+surfaces, `ielec.loadAnatomy` says in its help that loading a
+parcellation does not touch the space, and `ielec.pointLabel` tests MNI
+first - so a new project with a parcellation loaded and no surfaces reads
+"No MNI atlas loaded" while the parcellation that could have answered is
+never asked.
+
+The third is a point too near the edge of the volume, which is the
+backend's own hole and reads `(too near the edge of the volume)` - its own
+entry below. The fourth is a point outside the atlas, which comes back as
+the empty string; only `anatomicLabel` answers that, the MNI branch, so
+this window cannot reach it yet and the guard is there for when it can.
+In native space such a point reads `unknown`, which is
+`anatomicLabelFS`'s own word and not an empty box.
+
+The fifth is a real fault - a coordinate the layer refuses, a
+parcellation it cannot read - and it is why this goes through a try. None
+of the five may raise out of `cursorLabel`: it runs on every move of the
+cursor and every change of slice, and `redrawPlanes` still has the
+crosshairs, the contact table and the status line to draw after it, so an
+unhandled `ielec:noAtlas` would have taken all three out on every project
+that has not had surfaces loaded. None of them may write to the message
+area either, which would fill with one line per pixel the cursor moves.
+But the fifth keeps its identifier in the box - `(no label:
+ielec:badOption)` - because a box that has no label and a box that could
+not ask are not the same thing to whoever has to find out why. What the
+try cannot quieten is `anatomicLabelFS`'s own `warning` calls, which have
+no identifier and print to the command window once per cursor move when a
+parcellation does not match its LUT; 1.020 called the same function in the
+same place.
+
+**A row of the answer is one line per region**, not a comma list. In
+`prob` mode `anatomicLabelFS` writes one string per region above
+`atlasLabelingMinProb`, which is 0.2 and so allows five, each already
+carrying its share. Measured on the example: contact 4 of array `TR`
+reports `44% Right-Hippocampus`, `25% ctx-rh-unknown` and
+`25% ctx-rh-parahippocampal` - three regions and 71 characters, where the
+box is 260 points wide with no word wrap, so a comma list would have shown
+about forty characters and cut the rest off without a sign. 1.020 handed
+the cell straight to a static text, which renders one line per entry, so
+lines are also what it looked like there. The foot row is 120 points and
+holds four lines with the coordinates above them; a point reporting five
+regions loses the last, which is the row's height rather than the join.
+
+The box's opening text says "No project open" now rather than naming a
+label it has not got: `redrawPlanes` returns on an empty `app.Mixed`
+without reaching the box, so until a project is open that line was
+describing nothing.

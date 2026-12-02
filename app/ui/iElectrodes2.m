@@ -571,9 +571,14 @@ classdef iElectrodes2 < matlab.apps.AppBase
                     sprintf('%d of %d', v, size(app.Mixed, pl));
             end
 
+            % A cell of lines rather than one string with newlines in it:
+            % a UILABEL renders one entry per line, which is what the
+            % design notes' two lines are and what 1.020 handed its own
+            % static text (electrodes_gui.m:1839).
             crd = mesh2AnatSpace(app.Voxel, app.Project.S2);
-            app.InfoLabel.Text = sprintf('x %.1f    y %.1f    z %.1f\n%s', ...
-                crd(1), crd(2), crd(3), '(no anatomical label yet)');
+            app.InfoLabel.Text = [ ...
+                {sprintf('x %.1f    y %.1f    z %.1f', crd)}; ...
+                app.cursorLabel(crd)];
 
             app.CountLabel.Text = app.countLine();
             app.fillContactTable();
@@ -2150,6 +2155,136 @@ classdef iElectrodes2 < matlab.apps.AppBase
                                   has(app.Project, 'vertices_SCE_L'))]}, dot);
         end
 
+        function lines = cursorLabel(app, crd)
+            %CURSORLABEL  What the atlas calls the place the cursor is in.
+            %
+            %   The design notes ask for the coordinates AND the
+            %   anatomical label in this box, always visible.
+            %   IELEC.POINTLABEL answers it, and its own help says this
+            %   box is what it was written for: one call, one point,
+            %   because the cursor moves often. 1.020 asks it in the same
+            %   place, at the end of its own redraw
+            %   (electrodes_gui.m:1828-1839), and this is the same two
+            %   lines with the cases it leaves out filled in.
+            %
+            %   WHAT TO WRITE WHEN NOTHING CAN ANSWER is the frontend's
+            %   question, which is why the layer reports report.source
+            %   instead of deciding (IELEC.POINTLABEL's help, and
+            %   docs/API_LAYER.md rule 2). Five cases, none of them a
+            %   fault of the user's:
+            %
+            %     no atlas at all     report.source 'none': no
+            %                         parcellation, and not MNI space.
+            %                         1.020's own words for it, kept
+            %                         (electrodes_gui.m:1837)
+            %     MNI with no atlas   ielec:noAtlas, because the
+            %                         Harvard-Oxford atlas is not in work
+            %                         and nothing in this window puts it
+            %                         there. Not only a project that
+            %                         really is in MNI space: a project
+            %                         with no surfaces loaded says MNI
+            %                         too, parcellation or no
+            %                         parcellation - see docs/TODO.md
+            %     too near the edge   MATLAB:badsubscript out of
+            %                         ANATOMICLABELFS, which reads a cube
+            %                         of +/- the radius around the voxel
+            %                         and does not clamp it to the
+            %                         volume. Measured on the example:
+            %                         every voxel within 2 of a face, so
+            %                         the corner of a 2-D view and the
+            %                         first two slices of every plane
+            %     outside the atlas   the layer answers the empty string.
+            %                         Only ANATOMICLABEL does that, the
+            %                         MNI branch, so this window cannot
+            %                         reach it yet - the guard is here
+            %                         for when it can
+            %     a real fault        anything else: a coordinate the
+            %                         layer refuses, a parcellation it
+            %                         cannot read
+            %
+            %   None of them may raise out of here: this runs on every
+            %   move of the cursor and every change of slice, and
+            %   REDRAWPLANES still has the crosshairs, the contact table
+            %   and the status line to draw after it. Nor may any of them
+            %   write to the message area, which would fill with one line
+            %   per pixel the cursor moves. So the box says what it knows
+            %   and nothing else does - but the last case keeps its
+            %   identifier, because a box with no label and a box that
+            %   could not ask are not the same thing to whoever has to
+            %   find out why.
+            %
+            %   What this cannot quieten is the backend: ANATOMICLABELFS
+            %   calls WARNING with no identifier when a value is missing
+            %   from the LUT, so a parcellation that does not match its
+            %   LUT prints to the command window once per cursor move.
+            %   1.020 called the same function in the same place, so it
+            %   is not new, and it is not switchable off from here.
+            try
+                [~, ~, report] = ielec.pointLabel( ...
+                    struct('coordinate', crd), app.Project, app.Work);
+            catch err
+                switch err.identifier
+                    case 'ielec:noAtlas'
+                        lines = {'No MNI atlas loaded'};
+                    case 'MATLAB:badsubscript'
+                        lines = {'(too near the edge of the volume)'};
+                    otherwise
+                        lines = {sprintf('(no label: %s)', err.identifier)};
+                end
+                return
+            end
+            if strcmp(report.source, 'none')
+                lines = {'No Native Atlas loaded'};   % 1.020's own words
+            else
+                lines = app.labelLines(report.label);
+            end
+        end
+
+        function lines = labelLines(~, label)
+            %LABELLINES  One point's answer, a line per region.
+            %
+            %   IELEC.POINTLABEL answers a cell with one row per point,
+            %   and a row has more than one column when the atlas was
+            %   asked for probabilities rather than for the most common
+            %   label. That is work.options.atlasLabelingMode, which
+            %   comes from the configuration file and which nothing in
+            %   this window writes to - the Anatomy tab's own boxes are
+            %   read into IELEC.LABEL's cfg and never back into work, so
+            %   the box and that tab can disagree. It is written down in
+            %   docs/TODO.md.
+            %
+            %   Each column is already a string in that mode:
+            %   ANATOMICLABELFS writes them as "44% Right-Hippocampus",
+            %   one per region above work.options.atlasLabelingMinProb,
+            %   which is 0.2 and so allows five.
+            %
+            %   ONE PER LINE, which is why this answers a cell and not a
+            %   string. They are all the answer in that mode, and the box
+            %   is 260 points wide with no word wrap: measured on the
+            %   example, contact 4 of array TR reports three regions and
+            %   71 characters, of which about forty would have shown on
+            %   one line and the rest would have been cut off without a
+            %   sign. 1.020 handed the cell straight to a static text,
+            %   which is one line per entry, so this is also what it
+            %   looked like there. The foot row is 120 points and holds
+            %   four lines with the coordinates above them; a point
+            %   reporting five regions loses the last, which is the row's
+            %   height rather than this function's doing.
+            if ~iscell(label) || isempty(label)
+                lines = {'(outside the atlas)'};
+                return
+            end
+            bits = label(1, :);
+            keep = cellfun(@(v) (ischar(v) || isstring(v)) && ...
+                                strlength(string(v)) > 0, bits);
+            bits = cellfun(@(v) char(v), bits(keep), 'UniformOutput', false);
+            if isempty(bits)
+                lines = {'(outside the atlas)'};
+            else
+                lines = reshape(bits, [], 1);
+            end
+        end
+
         function txt = countLine(app)
             txt = sprintf('%d arrays %s %d contacts %s %d planned', ...
                 numel(fieldOrEmpty(app.Project, 'electrodes')), char(183), ...
@@ -3267,8 +3402,15 @@ classdef iElectrodes2 < matlab.apps.AppBase
 
             % "Info box: Current coordinates and current anatomical
             % label. Place it next to the Messages box. Always visible." -
-            % the design notes, which is why it is a row of the window and
-            % not a section that can be collapsed over.
+            % the design notes, which is why it is a row of the window
+            % rather than one of a step's sections, so that it is there
+            % whichever tab is up. It still folds: PANELWITHHEADER's own
+            % help reads "always visible" as always being THERE, and
+            % CURSORLABEL is asked for a label even while it is folded -
+            % which costs a cube of the parcellation and a reload of the
+            % LUT per cursor move for text nobody can see. Written down
+            % in docs/TODO.md rather than guarded here, because the fold
+            % would then have to ask for the label back.
             bottom = uigridlayout(app.LeftCol, [1 2]);
             bottom.Layout.Row    = 2;
             bottom.ColumnWidth   = {260, '1x'};
@@ -3278,8 +3420,12 @@ classdef iElectrodes2 < matlab.apps.AppBase
 
             [info, ig] = app.panelWithHeader(bottom, 'cursor', 'Cursor');
             info.Layout.Column = 1;
+            % Until a project is open there is no cursor and nothing to
+            % label - REDRAWPLANES returns on an empty APP.MIXED without
+            % reaching the box - so this says that rather than naming a
+            % label it has not got.
             app.InfoLabel = uilabel(ig, 'Text', ...
-                sprintf('x --    y --    z --\n(no anatomical label)'));
+                {'x --    y --    z --'; 'No project open'});
             app.InfoLabel.VerticalAlignment = 'top';
             app.setSizer('cursor', @(~) app.sizeFootRow());
 
